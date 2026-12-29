@@ -1,0 +1,21 @@
+# Roz raat 02:00 PKT (21:00 UTC) har school ka alag backup, encrypt karke 30 din rakha jata hai.
+# GitHub repo PRIVATE honi chahiye. Secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, BACKUP_PASSPHRASE (lambi, sirf aap ko maloom)
+name: nightly-backup
+on:
+  schedule: [{ cron: '0 21 * * *' }]
+  workflow_dispatch: {}
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install --no-save @supabase/supabase-js@2.45.4
+      - run: node scripts/backup.mjs --out backups
+        env: { SUPABASE_URL: '${{ secrets.SUPABASE_URL }}', SUPABASE_SERVICE_ROLE_KEY: '${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}' }
+      - name: Encrypt (AES-256)
+        run: tar czf - backups | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_PASSPHRASE -out backup.tar.gz.enc
+        env: { BACKUP_PASSPHRASE: '${{ secrets.BACKUP_PASSPHRASE }}' }
+      - uses: actions/upload-artifact@v4
+        with: { name: smart-school-backup-${{ github.run_id }}, path: backup.tar.gz.enc, retention-days: 30 }
