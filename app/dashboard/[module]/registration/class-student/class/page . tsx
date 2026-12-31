@@ -1,0 +1,76 @@
+'use client';
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+import { ArrowRight, CheckCircle2, Loader2, Plus } from 'lucide-react';
+import { useApp } from '@/components/AppContext';
+import { FormField, SeatBar, StepThread } from '@/components/registration/ui';
+import { supabase } from '@/lib/supabase';
+import { useOverview } from '@/lib/useOverview';
+import { CLASS_SUGGESTIONS, SECTION_CHOICES, academicYears, classLabel, defaultAcademicYear, fieldForClassError, stepStates, validateClassFields } from '@/lib/registration';
+import { ADMIN } from '@/lib/modules';
+
+export default function RegisterClass() {
+  const { profile } = useApp();
+  const { data, error, loading, reload } = useOverview();
+  const years = useMemo(() => academicYears(), []);
+  const [f, setF] = useState({ name: '', section: '', teacher: '', year: defaultAcademicYear(), capacity: '30' });
+  const [errs, setErrs] = useState<Record<string, string>>({}); const [top, setTop] = useState(''); const [ok, setOk] = useState(''); const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f, v: string) => { setF({ ...f, [k]: v }); if (errs[k]) setErrs({ ...errs, [k]: '' }); setOk(''); };
+
+  if (profile && !ADMIN.includes(profile.role)) return <div className="card">Only the School Owner, Administrator or Principal can register classes.</div>;
+  const taken = new Set((data?.classes || []).filter((c) => c.name.toLowerCase() === f.name.trim().toLowerCase()).map((c) => c.section));
+  const nextFree = SECTION_CHOICES.find((s) => !taken.has(s)) || '';
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setTop(''); setOk('');
+    const v = validateClassFields(f); setErrs(v.errors);
+    if (Object.keys(v.errors).length) { setTop('Please fix the highlighted fields.'); return; }
+    setBusy(true);
+    const { data: r, error: ex } = await supabase.rpc('register_class', { p_name: v.clean.name, p_section: v.clean.section, p_teacher: v.clean.teacher, p_year: v.clean.year, p_capacity: v.clean.capacity });
+    setBusy(false);
+    if (ex) { const k = fieldForClassError(ex.message); if (k) setErrs({ [k]: ex.message }); setTop(ex.message); return; }
+    setOk(`${(r as any).name} – Section ${(r as any).section} registered.`);
+    const used = new Set([...(data?.classes || []).filter((c) => c.name.toLowerCase() === v.clean.name.toLowerCase()).map((c) => c.section), v.clean.section]);
+    setF({ ...f, name: v.clean.name, section: SECTION_CHOICES.find((s) => !used.has(s)) || '', teacher: '' });   // ready for the next section
+    reload();
+  }
+
+  const st = stepStates(data); const n = data?.classes.length || 0;
+  return (
+    <div className="space-y-6">
+      <header><p className="text-xs font-bold uppercase tracking-[.18em] text-gold-deep">Step 2 of 3</p>
+        <h1 className="font-display text-2xl font-bold text-navy sm:text-3xl">Register Your Class</h1>
+        <p className="text-sm text-slate-600">{data ? <>Classes are created inside <b className="text-ivory">{data.school.name}</b> only. Add as many classes and sections as you need.</> : 'Add classes and sections to your school.'}</p></header>
+      {data && <div className="card"><StepThread percent={st.percent} steps={[{ label: 'Register School', hint: 'Completed', state: st.school }, { label: 'Register Class', hint: `${n} registered`, state: st.klass }, { label: 'Register Students', hint: 'Next', state: st.students }]} /></div>}
+      {error && <div role="alert" className="card border-red-400/50 text-sm text-red-600">{error}</div>}
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <form onSubmit={submit} noValidate className="card grid min-w-0 content-start gap-4 sm:grid-cols-2 lg:col-span-2 lg:grid-cols-1" aria-label="Register a class">
+          <FormField id="cls-name" label="Class Name" required error={errs.name} hint="For example Class 1, Class 2, Nursery.">
+            <input id="cls-name" list="cls-sugg" className="input" value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={60} autoComplete="off" /><datalist id="cls-sugg">{CLASS_SUGGESTIONS.map((c) => <option key={c} value={c} />)}</datalist></FormField>
+          <FormField id="cls-section" label="Section" required error={errs.section}>
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Section">
+              {SECTION_CHOICES.map((s) => <button type="button" key={s} disabled={taken.has(s)} aria-pressed={f.section === s} onClick={() => set('section', s)}
+                className={`h-10 w-10 rounded-xl border text-sm font-bold transition ${f.section === s ? 'border-gold bg-gold text-cream' : 'border-mint-200 text-slate-700 hover:border-gold'} disabled:cursor-not-allowed disabled:opacity-35`} title={taken.has(s) ? 'Already registered for this class' : `Section ${s}`}>{s}</button>)}
+              <input id="cls-section" className="input !w-24" placeholder="Other" value={SECTION_CHOICES.includes(f.section) ? '' : f.section} onChange={(e) => set('section', e.target.value.toUpperCase())} maxLength={10} aria-label="Other section" /></div></FormField>
+          <FormField id="cls-teacher" label="Class Teacher Name" required error={errs.teacher}><input id="cls-teacher" className="input" value={f.teacher} onChange={(e) => set('teacher', e.target.value)} maxLength={120} autoComplete="off" /></FormField>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+            <FormField id="cls-year" label="Academic Year" required error={errs.year}><select id="cls-year" className="input" value={f.year} onChange={(e) => set('year', e.target.value)}>{years.map((y) => <option key={y}>{y}</option>)}</select></FormField>
+            <FormField id="cls-cap" label="Total Student Capacity" required error={errs.capacity}><input id="cls-cap" type="number" inputMode="numeric" min={1} max={1000} className="input" value={f.capacity} onChange={(e) => set('capacity', e.target.value)} /></FormField>
+          </div>
+          {top && <p role="alert" className="rounded-xl border border-red-400/50 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-600 sm:col-span-2 lg:col-span-1">{top}</p>}
+          {ok && <p role="status" className="flex items-center gap-2 rounded-xl border border-gold/50 bg-gold/10 px-3 py-2 text-sm font-semibold text-gold-deep sm:col-span-2 lg:col-span-1"><CheckCircle2 className="h-4 w-4" />{ok}{nextFree && ' Add the next section below.'}</p>}
+          <button className="btn btn-primary sm:col-span-2 lg:col-span-1" disabled={busy || loading}>{busy ? <><Loader2 className="h-4 w-4 animate-spin" />Saving…</> : <><Plus className="h-4 w-4" />Register class</>}</button>
+        </form>
+
+        <section className="card min-w-0 lg:col-span-3" aria-labelledby="reg-list">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="reg-list" className="font-display text-xl font-bold text-navy">Registered classes {n > 0 && <span className="text-base text-slate-500">({n})</span>}</h2>
+            {n > 0 && <Link href="/dashboard/registration/students" className="btn btn-primary !min-h-[40px] !py-2">Next: Register Your Students<ArrowRight className="h-4 w-4" /></Link>}</div>
+          {loading ? <div className="mt-4 h-32 animate-pulse rounded-xl bg-slate-100" /> : n === 0 ? <p className="mt-6 rounded-xl border border-dashed border-gold/40 p-6 text-center text-sm text-slate-600">No classes yet. Fill in the form to register your first class.</p> : (
+            <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead><tr><th className="th">Class</th><th className="th">Teacher</th><th className="th">Year</th><th className="th">Students</th></tr></thead>
+              <tbody>{data!.classes.map((c) => <tr key={c.id} className="tr"><td className="td font-semibold text-ivory">{classLabel(c)}</td><td className="td">{c.class_teacher_name || '—'}</td><td className="td">{c.academic_year || '—'}</td><td className="td"><SeatBar used={c.students} capacity={c.capacity} /></td></tr>)}</tbody></table></div>)}
+        </section>
+      </div>
+    </div>
+  );
+}
